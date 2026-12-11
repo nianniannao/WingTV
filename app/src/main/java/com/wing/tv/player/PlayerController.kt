@@ -26,12 +26,15 @@ import com.wing.tv.data.Channel
  * - 播放出错自动切换该频道的下一条线路（多线路容错）
  * - 多次失败后回调上层（可用于自动跳到下一频道）
  *
- * 1.4.5 针对「卡在连接中 / 线路断流」做了四件事：
- * 1) 自定义 DataSource：锁定 UA、缩短连接/读取超时、允许 http→https 跨协议跳转
- *    （大量直播源用 302 跳到 https，ExoPlayer 默认拒绝，表现就是永远「连接中」）
- * 2) 自定义错误处理策略：同一线路先快速重试 1 次（400ms），失败立刻换线，不在坏线路上死等
- * 3) 线路冷却表：刚失败过的线路 45 秒内不再被优先选中，换线能真正换到活线
- * 4) 看门狗：不止盯「缓冲太久」，还盯「READY 但进度不动」的假播放，两种都主动换线
+ * 1.4.6 的核心原则：**能重试解决的，绝不换线**。
+ * 1.4.5 换线太急，结果是在三条本来都能看的线之间来回跳，越跳越花。
+ * 这一版：
+ * 1) 缓冲水位回到 20s/60s（1.4.5 压到 8s/30s，比 IPTV 的切片还短，自己把自己饿着了）
+ * 2) 同一线路连续失败最多重连 2 次（600ms / 1500ms），第 3 次才换线
+ * 3) 记住每条频道「上次真正出过画面的线路」，出事优先回这条，而不是顺序往后跳
+ * 4) 看门狗阈值放宽到缓冲 25s、进度 15s 不动，且单次播放最多自动换线 4 次，
+ *    超过就停 8 秒回到能看的那条——宁可等，也不在三条线之间弹球
+ * 5) 一条线路连续稳定 20 秒，就把它的失败记录清零：好线路不该被历史旧账拖累
  */
 class PlayerController(private val context: Context) {
 
@@ -42,11 +45,12 @@ class PlayerController(private val context: Context) {
     private var player: ExoPlayer? = null
     private var currentChannel: Channel? = null
 
-    // —— 线路健康度：失败过的线路进冷却，短时间内不被优先尝试 ——
-    private val lineCooldown = HashMap<String, Long>()
-    private val lineFailCount = HashMap<String, Int>()
+    // —— 线路健康度 ——
+    private val lineFailStreak = HashMap<String, Int>()   // 连续失败次数
+    private val lineCooldown = HashMap<String, Long>()    // 该线路最近一次失败的时间
+    private val lastGoodUrl = HashMap<String, String>()   // 频道 → 上次真正播出画面的线路
 
-    // —— 清晰度择优：记录已判定为低清的线路，尽量停留在清晰度最高的可播线路 ——
+    // —— 清晰度择优 ——
     private val lowQualityUrls = mutableSetOf<String>()
     private var bestPlayableUrl: String? = null
     private var hqConfirmed = false
@@ -55,7 +59,11 @@ class PlayerController(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastPosition = 0L
     private var lastProgressAt = 0L
+    private var stableSince = 0L
+    private var lastSwitchAt = 0L
+    private var autoSwitchCount = 0
     private var stallReported = false
+    private var noticeCount = 0
 
     private val watchdog = object : Runnable {
         override fun run() {
@@ -124,7 +132,10 @@ class PlayerController(private val context: Context) {
         return DefaultMediaSourceFactory(http).setLoadErrorHandlingPolicy(policy)
     }
 
-    /** 直播缓冲：短起播、少囤积，宁可少缓存也不要在断流时卡很久 */
+    /**
+     * 缓冲水位：IPTV 的切片常见 6～10 秒一个，水位低于一个切片就会永远「加载中」。
+     * 1.4.5 把水位压到 8s/30s，等于自己把自己饿着了，这里放回 20s/60s。
+     */
     private fun buildLoadControl(): DefaultLoadControl =
         DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -149,6 +160,12 @@ class PlayerController(private val context: Context) {
         bestPlayableUrl = null
         hqConfirmed = false
         qualitySwitchCount = 0
+        autoSwitchCount = 0
+        noticeCount = 0
+        lastSwitchAt = 0L
+        // 换台是新的开始：上一轮留下的失败记录不该影响这次选线
+        lineFailStreak.clear()
+        lineCooldown.clear()
         playCurrentUrl()
     }
 
@@ -173,7 +190,7 @@ class PlayerController(private val context: Context) {
         if (idx >= 0 && ch.urls[idx] != url) {
             qualitySwitchCount++
             ch.currentUrlIndex = idx
-            onErrorMessage?.invoke("当前线路清晰度偏低（${h}P），已自动切换到更清晰的线路…")
+            notify("当前线路清晰度偏低（${h}P），已自动切换到更清晰的线路…")
             playCurrentUrl()
         } else {
             restoreBest(ch)
@@ -200,6 +217,7 @@ class PlayerController(private val context: Context) {
         }
         lastPosition = 0L
         lastProgressAt = SystemClock.elapsedRealtime()
+        stableSince = 0L
         stallReported = false
     }
 
@@ -208,22 +226,22 @@ class PlayerController(private val context: Context) {
     }
 
     /**
-     * 看门狗：两种「假死」都主动换线
-     * 1) 缓冲超过 12 秒还没出画面
-     * 2) 已经 READY 但播放进度 6 秒不动（流断了、服务端不发数据，界面却还停在画面上）
+     * 看门狗：只处理「真的没画面」，阈值给足，别把一次正常的重新缓冲当成断流。
+     * 缓冲超过 25 秒、或已就绪但进度 15 秒不动，才换线。
      */
     private fun checkStall() {
         val p = player ?: return
         val ch = currentChannel ?: return
+        if (!p.playWhenReady) return          // 暂停中不折腾
         val now = SystemClock.elapsedRealtime()
         when (p.playbackState) {
             Player.STATE_BUFFERING -> {
                 if (now - lastProgressAt > BUFFER_TIMEOUT_MS) {
                     if (!stallReported) {
                         stallReported = true
-                        onErrorMessage?.invoke("线路无响应，正在换一条线路…")
+                        notify("线路无响应，正在换一条线路…")
                     }
-                    switchAwayFrom(ch, ch.currentUrl)
+                    switchLine(ch, ch.currentUrl)
                 }
             }
             Player.STATE_READY -> {
@@ -231,75 +249,144 @@ class PlayerController(private val context: Context) {
                 if (pos != lastPosition) {
                     lastPosition = pos
                     lastProgressAt = now
+                    if (stableSince == 0L) stableSince = now
                     stallReported = false
+                    // 连续稳定 20 秒：这条线路是好的，把历史失败记录一笔勾销
+                    if (now - stableSince > STABLE_MS) markHealthy(ch, ch.currentUrl)
                 } else if (now - lastProgressAt > STALL_TIMEOUT_MS && !stallReported) {
                     stallReported = true
-                    onErrorMessage?.invoke("画面卡住了，正在换一条线路…")
-                    switchAwayFrom(ch, ch.currentUrl)
+                    notify("画面卡住了，正在换一条线路…")
+                    switchLine(ch, ch.currentUrl)
                 }
             }
             else -> Unit
         }
     }
 
+    /** 一条线路播稳了：清掉它的失败记录与冷却，并记为「本频道上次能看的线路」 */
+    private fun markHealthy(ch: Channel, url: String) {
+        if (url.isEmpty()) return
+        lineFailStreak.remove(url)
+        lineCooldown.remove(url)
+        lastGoodUrl[ch.name] = url
+    }
+
     private fun handlePlaybackError(error: PlaybackException) {
         val ch = currentChannel ?: return
         val url = ch.currentUrl
-        val isFormatError = error.cause is UnrecognizedInputFormatException
-        val fails = (lineFailCount[url] ?: 0) + 1
-        lineFailCount[url] = fails
 
-        if (isFormatError) {
-            onErrorMessage?.invoke("直播流格式不支持，换线路…")
-            switchAwayFrom(ch, url)
+        // 格式类错误重试没意义，直接换线路
+        if (error.cause is UnrecognizedInputFormatException) {
+            notify("直播流格式不支持，换线路…")
+            switchLine(ch, url)
             return
         }
 
-        // 首次失败：同一线路快速重试一次（多半是握手抖动 / 偶发 5xx）
-        if (fails == 1) {
-            onErrorMessage?.invoke("连接不稳，正在重试…")
+        val fails = (lineFailStreak[url] ?: 0) + 1
+        lineFailStreak[url] = fails
+
+        // 同一条线路先自己救自己两次：600ms、1500ms 后重连。多半是握手抖动或源端 5xx。
+        if (fails <= MAX_SAME_LINE_RETRY) {
+            val delay = if (fails == 1) 600L else 1_500L
+            if (fails == 1) notify("网络抖动，正在重连…")
             mainHandler.postDelayed({
-                if (currentChannel === ch) playCurrentUrl()
-            }, RETRY_DELAY_MS)
+                if (currentChannel === ch && ch.currentUrl == url) playCurrentUrl()
+            }, delay)
             return
         }
-        switchAwayFrom(ch, url)
+
+        switchLine(ch, url)
     }
 
     /**
-     * 换到该频道的另一条线路。
-     * 优先挑选不在冷却期的线路；整条频道都在冷却期（说明全部刚失败过），
-     * 就清空冷却从头再试一遍——总比一直卡在同一条坏线路上强。
+     * 换线路。优先级：上次能看的那条 > 顺序里的下一条活线 > 全部阵亡就回上次能看的。
+     * 单次播放自动换线超过 4 次就停 8 秒再回好线——源整体在抖的时候，
+     * 一直往后跳只会让你看到「切换线路 2/3、3/3、1/3」的循环。
      */
-    private fun switchAwayFrom(ch: Channel, failedUrl: String) {
-        lineCooldown[failedUrl] = SystemClock.elapsedRealtime()
-        val idx = pickNextLine(ch)
-        if (idx == null) {
-            onErrorMessage?.invoke("「${ch.name}」所有线路均无法播放")
-            onChannelExhausted?.invoke(ch)
+    private fun switchLine(ch: Channel, failedUrl: String) {
+        val now = SystemClock.elapsedRealtime()
+        lineCooldown[failedUrl] = now
+        lineFailStreak.remove(failedUrl)
+
+        if (ch.urls.size <= 1) {
+            notify("「${ch.name}」这条线路暂时不通，稍后自动重连…")
+            scheduleRetry(ch, RETRY_COOLDOWN_MS)
             return
         }
+
+        if (autoSwitchCount >= MAX_AUTO_SWITCH || now - lastSwitchAt < MIN_SWITCH_INTERVAL_MS) {
+            notify("源不稳定，${RETRY_COOLDOWN_MS / 1000} 秒后自动重连…")
+            scheduleRetry(ch, RETRY_COOLDOWN_MS)
+            return
+        }
+
+        val idx = pickNextLine(ch, failedUrl)
+        if (idx == null) {
+            // 整条频道都试过了：如果曾经有一条能看，就回到它
+            val good = lastGoodUrl[ch.name]
+            if (good != null) {
+                notify("所有线路都失败过，正在回到上次能看的线路…")
+                scheduleRetry(ch, RETRY_COOLDOWN_MS, good)
+            } else {
+                notify("「${ch.name}」所有线路均无法播放")
+                onChannelExhausted?.invoke(ch)
+            }
+            return
+        }
+
+        autoSwitchCount++
+        lastSwitchAt = now
         ch.currentUrlIndex = idx
         hqConfirmed = false
         qualitySwitchCount = 0
-        onErrorMessage?.invoke("线路故障，正在切换线路 ${idx + 1}/${ch.urls.size}…")
+        noticeCount++
+        if (noticeCount <= 2) {
+            notify("线路故障，正在切换线路 ${idx + 1}/${ch.urls.size}…")
+        }
         playCurrentUrl()
     }
 
-    private fun pickNextLine(ch: Channel): Int? {
-        if (ch.urls.size <= 1) return null
+    /** 隔一段时间重连（可指定回到某条固定线路），避免疯狂循环换线 */
+    private fun scheduleRetry(ch: Channel, delayMs: Long, fixedUrl: String? = null) {
+        mainHandler.postDelayed({
+            if (currentChannel !== ch) return@postDelayed
+            if (fixedUrl != null) {
+                val i = ch.urls.indexOf(fixedUrl)
+                if (i >= 0) ch.currentUrlIndex = i
+            }
+            autoSwitchCount = 0
+            noticeCount = 0
+            lineFailStreak.clear()
+            playCurrentUrl()
+        }, delayMs)
+    }
+
+    private fun pickNextLine(ch: Channel, failedUrl: String): Int? {
         val now = SystemClock.elapsedRealtime()
-        val start = ch.currentUrlIndex
-        // 先找一条凉透（不在冷却期）的线路
-        for (step in 1 until ch.urls.size) {
-            val i = (start + step) % ch.urls.size
-            val cooledAt = lineCooldown[ch.urls[i]] ?: 0L
-            if (now - cooledAt > COOLDOWN_MS) return i
+        // 1. 上次能看的线路，只要不是刚失败的那条、也不在冷却期
+        val good = lastGoodUrl[ch.name]
+        if (good != null && good != failedUrl && now - (lineCooldown[good] ?: 0L) > COOLDOWN_MS) {
+            val i = ch.urls.indexOf(good)
+            if (i >= 0) return i
         }
-        // 全都在冷却期：清空冷却，按顺序换下一条
+        // 2. 顺序往后找一条不在冷却期的
+        for (step in 1 until ch.urls.size) {
+            val i = (ch.currentUrlIndex + step) % ch.urls.size
+            val u = ch.urls[i]
+            if (u == failedUrl) continue
+            if (now - (lineCooldown[u] ?: 0L) > COOLDOWN_MS) return i
+        }
+        // 3. 都在冷却期：清空冷却，回上次能看的，没有就顺序下一条
         ch.urls.forEach { lineCooldown.remove(it) }
-        lineFailCount.clear()
-        return (start + 1) % ch.urls.size
+        if (good != null) {
+            val i = ch.urls.indexOf(good)
+            if (i >= 0) return i
+        }
+        return (ch.currentUrlIndex + 1) % ch.urls.size
+    }
+
+    private fun notify(msg: String) {
+        onErrorMessage?.invoke(msg)
     }
 
     fun release() {
@@ -310,20 +397,27 @@ class PlayerController(private val context: Context) {
     }
 
     private companion object {
-        const val USER_AGENT = "WingTV/1.4.5 (Android; LivePlayer)"
+        const val USER_AGENT = "WingTV/1.4.6 (Android; LivePlayer)"
 
-        const val CONNECT_TIMEOUT_MS = 6_000
-        const val READ_TIMEOUT_MS = 12_000
-        const val RETRY_DELAY_MS = 400L
+        const val CONNECT_TIMEOUT_MS = 8_000
+        const val READ_TIMEOUT_MS = 15_000
+        const val RETRY_DELAY_MS = 500L
 
-        const val MIN_BUFFER_MS = 8_000
-        const val MAX_BUFFER_MS = 30_000
-        const val BUFFER_FOR_PLAYBACK_MS = 1_200
-        const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 1_500
+        // 缓冲水位：必须大于一个 IPTV 切片（常见 6~10 秒）
+        const val MIN_BUFFER_MS = 20_000
+        const val MAX_BUFFER_MS = 60_000
+        const val BUFFER_FOR_PLAYBACK_MS = 2_500
+        const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_000
 
-        const val COOLDOWN_MS = 45_000L
+        const val MAX_SAME_LINE_RETRY = 2        // 同线最多重连 2 次
+        const val MAX_AUTO_SWITCH = 4            // 单次播放最多自动换线 4 次
+        const val MIN_SWITCH_INTERVAL_MS = 8_000L // 两次换线至少隔 8 秒
+        const val RETRY_COOLDOWN_MS = 8_000L      // 停一停再连
+        const val COOLDOWN_MS = 30_000L           // 失败线路冷却
+        const val STABLE_MS = 20_000L             // 稳定 20 秒算好线路
+
         const val WATCHDOG_INTERVAL_MS = 3_000L
-        const val BUFFER_TIMEOUT_MS = 12_000L
-        const val STALL_TIMEOUT_MS = 6_000L
+        const val BUFFER_TIMEOUT_MS = 25_000L
+        const val STALL_TIMEOUT_MS = 15_000L
     }
 }

@@ -3,6 +3,8 @@ package com.wing.tv.ui
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
@@ -35,6 +37,9 @@ class MobilePlayerActivity : Activity() {
     private lateinit var loadingView: TextView
     private lateinit var panelContainer: View
     private val catViews = mutableListOf<TextView>()
+
+    private val loadingHandler = Handler(Looper.getMainLooper())
+    private var loadingRunnable: Runnable? = null
 
     private var currentIndex = 0
 
@@ -70,7 +75,8 @@ class MobilePlayerActivity : Activity() {
 
         controller = PlayerController(this)
         controller.attach(playerView)
-        controller.onStateChange = { b -> loadingView.visibility = if (b) View.VISIBLE else View.GONE }
+        // 重新缓冲 1.2 秒以内不弹「加载中」：直播偶尔抖一下，别让进度圈抢戏
+        controller.onStateChange = { buffering -> showLoading(buffering) }
         controller.onErrorMessage = { msg -> toast(msg) }
         controller.onChannelExhausted = { ch ->
             toast("「${ch.name}」所有线路不可用")
@@ -196,6 +202,19 @@ class MobilePlayerActivity : Activity() {
     private fun toast(msg: String) =
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
+    /** 缓冲超过 1.2 秒才显示「加载中」，短抖动不打扰 */
+    private fun showLoading(buffering: Boolean) {
+        loadingRunnable?.let { loadingHandler.removeCallbacks(it) }
+        if (buffering) {
+            val r = Runnable { loadingView.visibility = View.VISIBLE }
+            loadingRunnable = r
+            loadingHandler.postDelayed(r, 1_200)
+        } else {
+            loadingRunnable = null
+            loadingView.visibility = View.GONE
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         refreshList()
@@ -203,6 +222,7 @@ class MobilePlayerActivity : Activity() {
 
     override fun onDestroy() {
         controller.release()
+        loadingHandler.removeCallbacksAndMessages(null)
         repo.stopPeriodicAutoUpdate()
         super.onDestroy()
     }

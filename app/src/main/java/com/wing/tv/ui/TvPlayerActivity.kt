@@ -45,6 +45,8 @@ class TvPlayerActivity : Activity() {
     private var currentIndex = 0
     private var digitBuffer = StringBuilder()
     private val handler = Handler(Looper.getMainLooper())
+    private val loadingHandler = Handler(Looper.getMainLooper())
+    private var loadingRunnable: Runnable? = null
     private var osdRunnable: Runnable? = null
 
     /** 频道分类过滤：0=全部 1=央视 2=卫视 3=收藏 */
@@ -68,9 +70,8 @@ class TvPlayerActivity : Activity() {
 
         controller = PlayerController(this)
         controller.attach(playerViewMedia3)
-        controller.onStateChange = { buffering ->
-            loadingView.visibility = if (buffering) View.VISIBLE else View.GONE
-        }
+        // 重新缓冲 1.2 秒以内不弹「加载中」：直播偶尔抖一下，别让进度圈抢戏
+        controller.onStateChange = { buffering -> showLoading(buffering) }
         controller.onErrorMessage = { msg ->
             tipView.text = msg
             tipView.visibility = View.VISIBLE
@@ -275,6 +276,19 @@ class TvPlayerActivity : Activity() {
         handler.postDelayed({ v.visibility = View.GONE }, delay)
     }
 
+    /** 缓冲超过 1.2 秒才显示「加载中」，短抖动不打扰 */
+    private fun showLoading(buffering: Boolean) {
+        loadingRunnable?.let { loadingHandler.removeCallbacks(it) }
+        if (buffering) {
+            val r = Runnable { loadingView.visibility = View.VISIBLE }
+            loadingRunnable = r
+            loadingHandler.postDelayed(r, 1_200)
+        } else {
+            loadingRunnable = null
+            loadingView.visibility = View.GONE
+        }
+    }
+
     private fun showHint() {
         tipView.text = "↑↓换台 · OK频道列表(分类/收藏) · 菜单键设置 · 数字键选台"
         tipView.visibility = View.VISIBLE
@@ -290,6 +304,7 @@ class TvPlayerActivity : Activity() {
 
     override fun onDestroy() {
         controller.release()
+        loadingHandler.removeCallbacksAndMessages(null)
         repo.stopPeriodicAutoUpdate()
         super.onDestroy()
     }
