@@ -11,8 +11,8 @@ android {
         applicationId = "com.wing.tv"
         minSdk = 21          // 覆盖当贝盒子 X5 (Android 11) 及主流盒子
         targetSdk = 34       // 支持 Pixel 6 Pro 最新安卓系统
-        versionCode = 11
-        versionName = "1.4.6"
+        versionCode = 12
+        versionName = "1.4.7"
     }
 
     // 两个版本：tv = 电视/盒子版（遥控器 UI），mobile = 手机版（触屏 UI）
