@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WingTV 应用图标：蓝色圆角底 + 电视/机翼造型 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="#1E5AA8"
+        android:pathData="M0,0h108v108h-108z" />
+
+    <!-- 电视机身 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M22,38 h64 a6,6 0 0 1 6,6 v34 a6,6 0 0 1 -6,6 h-64 a6,6 0 0 1 -6,-6 v-34 a6,6 0 0 1 6,-6 z" />
+    <!-- 屏幕 -->
+    <path
+        android:fillColor="#4D9FFF"
+        android:pathData="M24,46 h60 v30 h-60 z" />
+    <!-- 机翼式天线 -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M40,36 L54,20 M68,36 L54,20" />
+    <!-- 播放三角 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48,54 l14,7 l-14,7 z" />
+</vector>

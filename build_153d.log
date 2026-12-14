@@ -1,0 +1,61 @@
+> Task :app:buildKotlinToolingMetadata UP-TO-DATE
+> Task :app:checkKotlinGradlePluginConfigurationErrors
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preTvReleaseBuild UP-TO-DATE
+> Task :app:checkTvReleaseAarMetadata UP-TO-DATE
+> Task :app:generateTvReleaseResValues UP-TO-DATE
+> Task :app:mapTvReleaseSourceSetPaths UP-TO-DATE
+> Task :app:generateTvReleaseResources UP-TO-DATE
+> Task :app:mergeTvReleaseResources UP-TO-DATE
+> Task :app:packageTvReleaseResources UP-TO-DATE
+> Task :app:parseTvReleaseLocalResources UP-TO-DATE
+> Task :app:createTvReleaseCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksTvRelease UP-TO-DATE
+> Task :app:processTvReleaseMainManifest UP-TO-DATE
+> Task :app:processTvReleaseManifest UP-TO-DATE
+> Task :app:processTvReleaseManifestForPackage UP-TO-DATE
+> Task :app:processTvReleaseResources UP-TO-DATE
+> Task :app:javaPreCompileTvRelease UP-TO-DATE
+> Task :app:extractProguardFiles UP-TO-DATE
+> Task :app:mergeTvReleaseJniLibFolders UP-TO-DATE
+> Task :app:mergeTvReleaseNativeLibs NO-SOURCE
+> Task :app:stripTvReleaseDebugSymbols NO-SOURCE
+> Task :app:extractTvReleaseNativeSymbolTables NO-SOURCE
+> Task :app:mergeTvReleaseNativeDebugMetadata NO-SOURCE
+> Task :app:checkTvReleaseDuplicateClasses UP-TO-DATE
+> Task :app:desugarTvReleaseFileDependencies UP-TO-DATE
+> Task :app:compileTvReleaseKotlin
+> Task :app:mergeExtDexTvRelease UP-TO-DATE
+
+> Task :app:compileTvReleaseJavaWithJavac
+Note: /home/user/wingtv-build/repo/app/src/main/java/com/wing/tv/player/mp2/WingRenderersFactory.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+
+> Task :app:generateTvReleaseLintVitalReportModel
+> Task :app:dexBuilderTvRelease
+> Task :app:mergeDexTvRelease
+> Task :app:mergeTvReleaseArtProfile UP-TO-DATE
+> Task :app:lintVitalAnalyzeTvRelease
+> Task :app:mergeTvReleaseGlobalSynthetics UP-TO-DATE
+> Task :app:lintVitalReportTvRelease UP-TO-DATE
+> Task :app:lintVitalTvRelease
+> Task :app:mergeTvReleaseShaders UP-TO-DATE
+> Task :app:compileTvReleaseShaders NO-SOURCE
+> Task :app:generateTvReleaseAssets UP-TO-DATE
+> Task :app:mergeTvReleaseAssets UP-TO-DATE
+> Task :app:compressTvReleaseAssets UP-TO-DATE
+> Task :app:compileTvReleaseArtProfile
+> Task :app:processTvReleaseJavaRes UP-TO-DATE
+> Task :app:mergeTvReleaseJavaResource UP-TO-DATE
+> Task :app:optimizeTvReleaseResources UP-TO-DATE
+> Task :app:collectTvReleaseDependencies UP-TO-DATE
+> Task :app:sdkTvReleaseDependencyData UP-TO-DATE
+> Task :app:validateSigningTvRelease UP-TO-DATE
+> Task :app:writeTvReleaseAppMetadata UP-TO-DATE
+> Task :app:writeTvReleaseSigningConfigVersions UP-TO-DATE
+> Task :app:packageTvRelease
+> Task :app:createTvReleaseApkListingFileRedirect UP-TO-DATE
+> Task :app:assembleTvRelease
+
+BUILD SUCCESSFUL in 41s
+44 actionable tasks: 10 executed, 34 up-to-date

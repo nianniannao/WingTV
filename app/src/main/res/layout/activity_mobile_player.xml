@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/player_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        app:use_controller="false"
+        app:surface_type="surface_view" />
+
+    <!-- 左/中/右三等分触控区：左=上一频道 右=下一频道 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal">
+
+        <View
+            android:id="@+id/touch_left"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1" />
+
+        <View
+            android:id="@+id/touch_right"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1" />
+    </LinearLayout>
+
+    <!-- 角触摸区：左上角=播放列表(选台) 右上角=设置 -->
+    <View
+        android:id="@+id/touch_top_left"
+        android:layout_width="110dp"
+        android:layout_height="110dp"
+        android:layout_gravity="top|start"
+        android:contentDescription="播放列表" />
+
+    <View
+        android:id="@+id/touch_top_right"
+        android:layout_width="110dp"
+        android:layout_height="110dp"
+        android:layout_gravity="top|end"
+        android:contentDescription="设置" />
+
+    <!-- 设置按钮（默认隐身，轻触右上角区域直接进入设置） -->
+    <TextView
+        android:id="@+id/btn_settings"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="16dp"
+        android:background="#66000000"
+        android:padding="10dp"
+        android:text="⚙ 设置"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:visibility="gone" />
+
+    <!-- 频道号 OSD -->
+    <TextView
+        android:id="@+id/osd_channel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="20dp"
+        android:background="#99000000"
+        android:padding="10dp"
+        android:textColor="#FFFFFF"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        tools:text="1. CCTV-1 综合" />
+
+    <!-- 提示 -->
+    <TextView
+        android:id="@+id/osd_tip"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_margin="16dp"
+        android:background="#99000000"
+        android:padding="10dp"
+        android:textColor="#FFD54F"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <!-- 缓冲 -->
+    <TextView
+        android:id="@+id/osd_loading"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:text="加载中…"
+        android:textColor="#FFFFFF"
+        android:textSize="18sp"
+        android:visibility="gone" />
+
+    <!-- 频道列表抽屉 -->
+    <LinearLayout
+        android:id="@+id/panel_container"
+        android:layout_width="320dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="end"
+        android:background="#E6101418"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:padding="12dp"
+            android:text="频道列表"
+            android:textColor="#4D9FFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <!-- 分类栏：全部 / 央视 / 卫视 / 收藏 -->
+        <LinearLayout
+            android:id="@+id/cat_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="8dp">
+
+            <TextView
+                android:id="@+id/cat_all"
+                style="@style/CategoryTab"
+                android:text="全部" />
+
+            <TextView
+                android:id="@+id/cat_cctv"
+                style="@style/CategoryTab"
+                android:text="央视" />
+
+            <TextView
+                android:id="@+id/cat_sat"
+                style="@style/CategoryTab"
+                android:text="卫视" />
+
+            <TextView
+                android:id="@+id/cat_fav"
+                style="@style/CategoryTab"
+                android:text="收藏" />
+        </LinearLayout>
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/channel_list"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:padding="6dp" />
+    </LinearLayout>
+
+</FrameLayout>
