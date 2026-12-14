@@ -1,0 +1,69 @@
+# WingTV 云原生构建 v8
+# 触发: push 到 main / API POST /-/build/start {"event":"api_trigger_build_apk"}
+# 交付: 成功 -> apk 分支；失败/成功 -> ci-log 分支（构建日志尾部，供远程诊断）
+
+main:
+  api_trigger_build_apk:
+    - name: build-wingtv-apk
+      docker:
+        image: docker.cnb.cool/jacknic/docker/android-ci-builder:jdk17
+      stages:
+        - name: build-and-diagnose
+          script: |
+            set -e
+            if [ ! -f settings.gradle.kts ]; then
+              git clone "https://cnb:$CNB_TOKEN@$CNB_WEB_HOST/$CNB_REPO_SLUG.git" .
+            fi
+            if [ ! -x /opt/gradle-8.2/bin/gradle ]; then
+              curl -fsSL -o /tmp/g.zip https://mirrors.cloud.tencent.com/gradle/gradle-8.2-bin.zip
+              unzip -q -o /tmp/g.zip -d /opt
+            fi
+            export PATH=/opt/gradle-8.2/bin:$PATH
+            export SDK_TEST_BASE_URL="https://mirrors.tencent.com/AndroidSDK/"
+
+            set +e
+            gradle assembleTvRelease assembleMobileRelease --no-daemon > /tmp/build.log 2>&1
+            RC=$?
+            set -e
+
+            # 无论成败，发布日志尾部到 ci-log 分支（远程可读，便于诊断）
+            {
+              echo "commit: $CNB_COMMIT_SHA"
+              echo "gradle exit code: $RC"
+              echo "======== 日志尾部 500 行 ========"
+              tail -500 /tmp/build.log
+            } > /tmp/publish_log.txt
+
+            LOG_DIR=/tmp/logrepo
+            rm -rf "$LOG_DIR" && git init -q -b ci-log "$LOG_DIR"
+            git -C "$LOG_DIR" config user.email "cnb-ci@cnb.cool"
+            git -C "$LOG_DIR" config user.name "CNB-CI"
+            cp /tmp/publish_log.txt "$LOG_DIR/build_log.txt"
+            git -C "$LOG_DIR" add -A
+            git -C "$LOG_DIR" commit -qm "build log"
+            git -C "$LOG_DIR" remote add origin "https://cnb:$CNB_TOKEN@$CNB_WEB_HOST/$CNB_REPO_SLUG.git"
+            git -C "$LOG_DIR" push -qf origin ci-log
+
+            echo "gradle exit: $RC"
+            if [ $RC -ne 0 ]; then
+              echo "===== 构建失败，日志尾部 ====="
+              tail -80 /tmp/build.log
+              exit 1
+            fi
+
+        - name: publish-apk-branch
+          script: |
+            set -e
+            find app/build/outputs/apk -name "*.apk" | head -5
+            mkdir -p /tmp/apkrepo
+            rm -rf /tmp/apkrepo/* 
+            git init -q -b apk /tmp/apkrepo
+            git -C /tmp/apkrepo config user.email "cnb-ci@cnb.cool"
+            git -C /tmp/apkrepo config user.name "CNB-CI"
+            cp app/build/outputs/apk/tv/release/*.apk /tmp/apkrepo/WingTV-tv.apk
+            cp app/build/outputs/apk/mobile/release/*.apk /tmp/apkrepo/WingTV-mobile.apk
+            git -C /tmp/apkrepo add -A
+            git -C /tmp/apkrepo commit -qm "WingTV APK v1.1.0"
+            git -C /tmp/apkrepo remote add origin "https://cnb:$CNB_TOKEN@$CNB_WEB_HOST/$CNB_REPO_SLUG.git"
+            git -C /tmp/apkrepo push -qf origin apk
+            echo "APK published to apk branch"
